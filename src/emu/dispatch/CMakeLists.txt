@@ -78,6 +78,7 @@ add_library(epocdispatch
         src/libraries/buffer_pusher.cpp
         src/libraries/register.cpp
         src/audio.cpp
+        src/host_tts.cpp
         src/camera.cpp
         src/dispatcher.cpp
         src/hui.cpp

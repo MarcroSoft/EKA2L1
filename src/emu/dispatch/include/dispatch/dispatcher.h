@@ -144,7 +144,7 @@ namespace eka2l1::dispatch {
 
     struct dsp_epoc_player : public dsp_medium {
     public:
-        std::unique_ptr<epoc::rw_des_stream> custom_stream_;
+        std::unique_ptr<common::rw_stream> custom_stream_; ///< What the player reads: the guest's buffer, or audio generated for it.
         std::unique_ptr<drivers::player> impl_;
 
         std::uint32_t flags_;

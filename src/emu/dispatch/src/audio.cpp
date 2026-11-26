@@ -20,6 +20,7 @@
 #include <common/path_types.h>
 #include <dispatch/audio.h>
 #include <dispatch/dispatcher.h>
+#include <dispatch/host_tts.h>
 #include <vfs/vfs.h>
 
 #include <drivers/audio/audio.h>
@@ -362,8 +363,24 @@ namespace eka2l1::dispatch {
             return epoc::error_bad_handle;
         }
 
-        eplayer->custom_stream_ = std::make_unique<epoc::rw_des_stream>(buffer, pr);
-        common::rw_stream *custom_good_stream = reinterpret_cast<common::rw_stream *>(eplayer->custom_stream_.get());
+        eplayer->custom_stream_.reset();
+
+        if (const auto speech = extract_tts_request(reinterpret_cast<const std::uint8_t *>(buffer->get_pointer_raw(pr)), buffer->get_length())) {
+            // Not audio at all, but text for the phone's built-in synthesiser. The host speaks
+            // it, and the player gets the recording.
+            std::vector<std::uint8_t> wave;
+            LOG_TRACE(HLE_DISPATCHER, "Speaking with the host synthesiser: {}", common::ucs2_to_utf8(*speech));
+
+            if (synthesize_speech_wave(*speech, wave)) {
+                eplayer->custom_stream_ = std::make_unique<memory_rw_stream>(std::move(wave));
+            }
+        }
+
+        if (!eplayer->custom_stream_) {
+            eplayer->custom_stream_ = std::make_unique<epoc::rw_des_stream>(buffer, pr);
+        }
+
+        common::rw_stream *custom_good_stream = eplayer->custom_stream_.get();
 
         bool supplied = eplayer->impl_ && eplayer->impl_->open_custom(custom_good_stream);
         if (!supplied) {
