@@ -1286,11 +1286,26 @@ namespace eka2l1::epoc {
         return session_and_handle.first;
     }
 
+    /**
+     * \brief Find the server a client names when it connects.
+     *
+     * The kernel of a phone compares the names of its objects without regard to case, and
+     * software relies on it: a server may register as "swittsserver2_enu" and be asked for as
+     * "Swittsserver2_enu". The exact name is tried first, since that is the common case.
+     */
+    static server_ptr find_server_to_connect(kernel_system *kern, const std::string &server_name) {
+        if (server_ptr server = kern->get_by_name<service::server>(server_name)) {
+            return server;
+        }
+
+        return kern->get_by_name_and_type<service::server>(server_name, kernel::object_type::server, true);
+    }
+
     BRIDGE_FUNC(std::int32_t, session_create, eka2l1::ptr<desc8> server_name_des, std::int32_t msg_slot, eka2l1::ptr<void> sec, std::int32_t mode) {
         process_ptr pr = kern->crr_process();
 
         const std::string server_name = server_name_des.get(pr)->to_std_string(pr);
-        server_ptr server = kern->get_by_name<service::server>(server_name);
+        server_ptr server = find_server_to_connect(kern, server_name);
 
         if (!server) {
             LOG_TRACE(KERNEL, "Create session to unexist server: {}", server_name);
@@ -2003,6 +2018,11 @@ namespace eka2l1::epoc {
         // What a waste if we find the ID already but not mirror it
         kernel_obj_ptr obj = kern->get_by_name_and_type<kernel::kernel_obj>(obj_name,
             static_cast<kernel::object_type>(obj_type));
+
+        if (!obj) {
+            // A phone's kernel compares object names without regard to case. See find_server_to_connect.
+            obj = kern->get_by_name_and_type<kernel::kernel_obj>(obj_name, static_cast<kernel::object_type>(obj_type), true);
+        }
 
         if (!obj) {
             LOG_ERROR(KERNEL, "Can't open object: {}", obj_name);
@@ -3900,7 +3920,7 @@ namespace eka2l1::epoc {
         }
 
         std::string server_name = common::ucs2_to_utf8(name_des->to_std_string(target_process));
-        server_ptr server = kern->get_by_name<service::server>(server_name);
+        server_ptr server = find_server_to_connect(kern, server_name);
 
         if (!server) {
             LOG_TRACE(KERNEL, "Create session to unexist server: {}", server_name);
