@@ -147,6 +147,8 @@ namespace eka2l1::epoc {
         etel_mobile_phone_notify_nitz_info_change = 22022,
         etel_mobile_phone_notify_nitz_info_change_cancel = 22522,
         etel_mobile_phone_get_current_network_no_location = 24011,
+        etel_mobile_phone_notify_current_network_no_location_change = 24015,
+        etel_mobile_phone_notify_current_network_no_location_change_cancel = 24515,
         etel_mobile_phone_get_current_network = 26000,
         etel_mobile_phone_notify_current_network_change = 26001,
         etel_mobile_phone_get_current_network_cancel = 26500,

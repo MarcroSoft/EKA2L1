@@ -36,7 +36,8 @@ namespace eka2l1 {
 
     enum etel_subsession_type {
         etel_subsession_type_phone = 0,
-        etel_subsession_type_line = 1
+        etel_subsession_type_line = 1,
+        etel_subsession_type_custom_api = 2
     };
 
     struct etel_subsession {
@@ -65,6 +66,7 @@ namespace eka2l1 {
         epoc::notify_info network_registration_status_change_nof_;
         epoc::notify_info signal_strength_change_nof_;
         epoc::notify_info current_network_change_nof_;
+        epoc::notify_info current_network_no_location_change_nof_;
         epoc::notify_info mode_change_nof_;
         epoc::notify_info nitz_info_change_nof_;
         epoc::notify_info indicator_change_nof_;
@@ -98,6 +100,8 @@ namespace eka2l1 {
         void notify_signal_strength_change_cancel(eka2l1::service::ipc_context *ctx);
         void notify_current_network_change(eka2l1::service::ipc_context *ctx);
         void notify_current_network_change_cancel(eka2l1::service::ipc_context *ctx);
+        void notify_current_network_no_location_change(eka2l1::service::ipc_context *ctx);
+        void notify_current_network_no_location_change_cancel(eka2l1::service::ipc_context *ctx);
         void get_nitz_info(eka2l1::service::ipc_context *ctx);
         void notify_nitz_info_change(eka2l1::service::ipc_context *ctx);
         void notify_nitz_info_change_cancel(eka2l1::service::ipc_context *ctx);
@@ -139,6 +143,27 @@ namespace eka2l1 {
 
         etel_subsession_type type() const override {
             return etel_subsession_type_line;
+        }
+    };
+
+    /**
+     * \brief The phone maker's own extension of the telephony API (RMmCustomAPI on Nokia phones).
+     *
+     * Applications open it on the phone and do not expect that to fail: they go on to use the
+     * handle. None of its functions are provided. A request for one is answered with
+     * "not supported", which is what a phone without the feature in question answers too.
+     */
+    struct etel_custom_api_subsession : public etel_subsession {
+        explicit etel_custom_api_subsession(etel_session *session, const etel_legacy_level lvl)
+            : etel_subsession(session, lvl) {
+        }
+
+        void dispatch(service::ipc_context *ctx) override {
+            dispatch_unhandled(ctx);
+        }
+
+        etel_subsession_type type() const override {
+            return etel_subsession_type_custom_api;
         }
     };
 };

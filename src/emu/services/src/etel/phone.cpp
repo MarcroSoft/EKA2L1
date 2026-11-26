@@ -300,6 +300,18 @@ namespace eka2l1 {
         ctx->complete(epoc::error_none);
     }
 
+    void etel_phone_subsession::notify_current_network_no_location_change(eka2l1::service::ipc_context *ctx) {
+        // The network never changes here, so the request stays outstanding. Failing it instead
+        // makes clients that renew the request on every completion spin, the clock's network
+        // time server for one.
+        current_network_no_location_change_nof_ = epoc::notify_info(ctx->msg->request_sts, ctx->msg->own_thr);
+    }
+
+    void etel_phone_subsession::notify_current_network_no_location_change_cancel(eka2l1::service::ipc_context *ctx) {
+        current_network_no_location_change_nof_.complete(epoc::error_cancel);
+        ctx->complete(epoc::error_none);
+    }
+
     void etel_phone_subsession::get_nitz_info(eka2l1::service::ipc_context *ctx) {
         // Nothing here broadcasts a network time frame. A TSY reports that by failing
         // the fetch, not by handing back an empty snapshot.
@@ -547,6 +559,14 @@ namespace eka2l1 {
 
             case epoc::etel_mobile_phone_notify_current_network_change_cancel:
                 notify_current_network_change_cancel(ctx);
+                break;
+
+            case epoc::etel_mobile_phone_notify_current_network_no_location_change:
+                notify_current_network_no_location_change(ctx);
+                break;
+
+            case epoc::etel_mobile_phone_notify_current_network_no_location_change_cancel:
+                notify_current_network_no_location_change_cancel(ctx);
                 break;
 
             case epoc::etel_mobile_phone_get_current_network_cancel:
