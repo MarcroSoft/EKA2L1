@@ -94,6 +94,9 @@ namespace eka2l1 {
             loader::choose_lang_func choose_lang;
             loader::var_value_resolver_func var_resolver;
 
+            /// Starts a guest program. Packages can name programs to run once they are installed.
+            std::function<void(const guest_path &)> run_program;
+
             explicit packages(io_system *sys, config::state *conf, const drive_number residing = drive_c);
             bool installed(const uid pkg_uid);
 

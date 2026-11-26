@@ -785,6 +785,13 @@ package::object *packages::package_owning_executable(const uid secure_id) {
                     for (const auto &another_path : interpreter.extra_sis_files()) {
                         install_package(eka2l1::host_path{another_path}, drive, progress_cb, cancel_cb);
                     }
+
+                    if (run_program) {
+                        for (const guest_path &program : interpreter.programs_to_run()) {
+                            LOG_INFO(PACKAGE, "Running {}, which the package starts on installation", program.utf8());
+                            run_program(program);
+                        }
+                    }
                 } else {
                     return package::installation_result_aborted;
                 }

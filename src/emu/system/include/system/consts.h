@@ -34,4 +34,7 @@ namespace eka2l1::preset {
     };
 
     static constexpr std::uint32_t MANUFACTURER_NOKIA_UID = 0x101F7E7B;
+
+    // HAL::EManufacturer value of Nokia hardware (THalManufacturer::EManufacturer_Nokia).
+    static constexpr std::uint32_t HAL_MANUFACTURER_NOKIA = 2;
 }

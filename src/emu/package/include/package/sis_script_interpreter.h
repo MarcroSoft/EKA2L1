@@ -77,6 +77,9 @@ namespace eka2l1 {
             };
 
             std::vector<extract_target_info> extract_targets;
+
+            // Programs the package asks to have started once it is installed (FILERUN, RUNINSTALL).
+            std::vector<guest_path> programs_to_run_;
             std::size_t extract_target_accumulated_size;
             std::size_t extract_target_decomped_size;
 
@@ -150,6 +153,10 @@ namespace eka2l1 {
                 sis_controller *main_controller, sis_data *inst_data, drive_number install_drv);
 
             std::unique_ptr<sis_registry_tree> interpret(progress_changed_callback cb = nullptr, cancel_requested_callback cancel_cb = nullptr);
+
+            const std::vector<guest_path> &programs_to_run() const {
+                return programs_to_run_;
+            }
 
             const std::vector<host_path> &extra_sis_files() const {
                 return gathered_sis_paths;

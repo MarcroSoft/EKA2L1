@@ -649,6 +649,20 @@ namespace eka2l1 {
                     break;
                 }
 
+                case ss_op::run:
+                    // A program to start at install or uninstall time. It is installed like any
+                    // other file of the package; a run entry without a target only names a
+                    // document to open, which is not done here.
+                    if (file_target.empty()) {
+                        break;
+                    }
+
+                    if (!skip_next_file && (file->op_op & static_cast<std::uint32_t>(ss_fr_when_option::install))) {
+                        programs_to_run_.push_back(get_install_path(guest_path(file->target.unicode_string), install_drive));
+                    }
+
+                    [[fallthrough]];
+
                 case ss_op::undefined:
                 case ss_op::install: {
                     if (!skip_next_file) {
