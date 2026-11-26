@@ -1,0 +1,23 @@
+// Guest-side host for the Open Font rasterizer plug-ins of installed software.
+//
+// The identity is the font and bitmap server's own (fbserv.exe): a rasterizer
+// plug-in is built to be loaded by that process, and may rely on being in it.
+
+TARGET            ekafontplugins.exe
+TARGETTYPE        exe
+UID               0 0x10003A16
+SECUREID          0x10003A16
+VENDORID          0x70000001
+CAPABILITY        PowerMgmt ReadDeviceData WriteDeviceData ProtServ
+
+EPOCSTACKSIZE     0x10000
+EPOCHEAPSIZE      0x10000 0x1000000
+
+SOURCEPATH        ..\src
+SOURCE            fontplugins.cpp
+
+SYSTEMINCLUDE     \epoc32\include
+
+LIBRARY           euser.lib
+LIBRARY           ecom.lib
+LIBRARY           efsrv.lib

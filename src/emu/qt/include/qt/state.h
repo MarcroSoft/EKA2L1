@@ -78,6 +78,10 @@ namespace eka2l1::desktop {
         bool first_time;
         bool init_fullscreen;
         bool app_launch_from_command_line;
+
+        /// The emulator runs as a whole phone: it starts in the Menu and keeps it running.
+        bool phone_mode = false;
+
         bool inited_graphics;
         bool stretch_to_fill_display;
 

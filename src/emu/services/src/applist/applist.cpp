@@ -24,6 +24,7 @@
 #include <services/fs/fs.h>
 #include <services/context.h>
 #include <services/fbs/fbs.h>
+#include <services/window/window.h>
 
 #include <common/benchmark.h>
 #include <common/algorithm.h>
@@ -1781,6 +1782,17 @@ namespace eka2l1 {
             std::get<2>(current_uid_type) = known_uid;
 
             pr->set_uid_type(current_uid_type);
+        }
+
+        // The first application is about to run, which is where a phone has finished booting. Start
+        // what must be up before it; the application then waits for that.
+        if (auto *winserv = reinterpret_cast<window_server *>(kern->get_by_name<service::server>(
+                eka2l1::get_winserv_name_by_epocver(kern->get_epoc_version())))) {
+            winserv->consider_ui_server_standin();
+
+            if (winserv->hold_until_ui_server_is_up(pr)) {
+                return true;
+            }
         }
 
         return kern->run_after_boot_servers(pr);

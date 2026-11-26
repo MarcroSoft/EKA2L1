@@ -24,6 +24,7 @@
 #include <services/window/op.h>
 #include <services/window/window.h>
 
+#include <services/centralrepo/centralrepo.h>
 #include <services/fbs/fbs.h>
 #include <services/utils.h>
 #include <services/window/classes/bitmap.h>
@@ -45,6 +46,7 @@
 #include <common/cvt.h>
 #include <common/ini.h>
 #include <common/log.h>
+#include <common/path.h>
 #include <common/rgb.h>
 #include <common/time.h>
 
@@ -62,6 +64,7 @@
 
 #include <loader/rom.h>
 
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -449,6 +452,28 @@ namespace eka2l1::epoc {
         ctx.complete(add_object(drawer));
     }
 
+    // ROM animation DLLs draw through window server internals the host does not provide,
+    // so only DLLs found on a writable drive are run for real.
+    static bool is_installed_anim_dll(io_system *io, const std::u16string &dll_name) {
+        if (dll_name.empty()) {
+            return false;
+        }
+
+        if ((dll_name.length() > 1) && (dll_name[1] == u':')) {
+            return (dll_name[0] != u'z') && (dll_name[0] != u'Z') && io->exist(guest_path(dll_name));
+        }
+
+        const std::u16string file_name = eka2l1::filename(dll_name, true);
+
+        for (const char16_t drive : { u'C', u'D', u'E', u'F' }) {
+            if (io->exist(guest_path(std::u16string(1, drive) + u":\\sys\\bin\\" + file_name))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     void window_server_client::create_anim_dll(service::ipc_context &ctx, ws_cmd &cmd) {
         const int dll_name_length = *reinterpret_cast<int *>(cmd.data_ptr);
         const char16_t *dll_name_ptr = reinterpret_cast<char16_t *>(reinterpret_cast<std::uint8_t *>(cmd.data_ptr) + sizeof(int));
@@ -461,6 +486,45 @@ namespace eka2l1::epoc {
                 factory_to_pass = factory.get();
                 break;
             }
+        }
+
+        anim_host_server *host = factory_to_pass ? nullptr : get_ws().anim_host();
+
+        if (host && is_installed_anim_dll(get_ws().get_system()->get_io_system(), dll_name)) {
+            // Software the user installed brings its own animation code, and depends on it
+            // really running. Load it in the host process; the client waits for the outcome.
+            window_server *ws = &get_ws();
+            const std::uint64_t client_id = guest_session->unique_id();
+            const std::string dll_name_utf8 = common::ucs2_to_utf8(dll_name);
+
+            epoc::anim_host_request request;
+            request.header_.type_ = epoc::anim_host_request_load_dll;
+            request.data_.assign(reinterpret_cast<const std::uint8_t *>(dll_name.data()),
+                reinterpret_cast<const std::uint8_t *>(dll_name.data() + dll_name.size()));
+
+            request.done_ = [ws, client_id, dll_name_utf8, answer = ws->defer_reply(ctx)](const std::int32_t result,
+                                const std::vector<std::uint8_t> &) {
+                auto client_ite = ws->clients.find(client_id);
+                if (client_ite == ws->clients.end()) {
+                    return;
+                }
+
+                if (result > 0) {
+                    LOG_INFO(SERVICE_WINDOW, "ANIM DLL {} is running in the host process", dll_name_utf8);
+                } else {
+                    // What every ANIM DLL got before the host existed: an object that accepts
+                    // commands and does nothing.
+                    LOG_WARN(SERVICE_WINDOW, "ANIM DLL {} did not load in the host process (error {}), stubbed object",
+                        dll_name_utf8, result);
+                }
+
+                window_client_obj_ptr animdll = std::make_unique<epoc::anim_dll>(client_ite->second.get(), nullptr, nullptr,
+                    (result > 0) ? result : 0);
+                answer(static_cast<std::int32_t>(client_ite->second->add_object(animdll)), {});
+            };
+
+            host->submit(std::move(request));
+            return;
         }
 
         if (!factory_to_pass) {
@@ -1062,30 +1126,10 @@ namespace eka2l1::epoc {
             return;
         }
 
-        epoc::event evt{};
-        evt.type = epoc::event_code::key;
-        evt.time = get_ws().get_kernel_system()->universal_time();
-        evt.key_evt_ = *reinterpret_cast<const epoc::key_event *>(cmd.data_ptr);
-        evt.key_evt_.repeats = 0;
+        epoc::key_event key = *reinterpret_cast<const epoc::key_event *>(cmd.data_ptr);
+        key.repeats = 0;
 
-        epoc::window_group *target = get_ws().get_focus();
-        const auto captures = get_ws().key_capture_requests.find(evt.key_evt_.code);
-        if (captures != get_ws().key_capture_requests.end()) {
-            const epoc::event_capture_key_notifier *capture = nullptr;
-            for (const auto &request : captures->second) {
-                if (request.type_ == epoc::event_key_capture_type::normal
-                    && (evt.key_evt_.modifiers & request.modifiers_mask_) == request.modifiers_
-                    && (!capture || request.pri_ > capture->pri_)) {
-                    capture = &request;
-                }
-            }
-            if (capture) {
-                target = static_cast<epoc::window_group *>(capture->user);
-            }
-        }
-        if (target) {
-            get_ws().send_event_to_window_group(target, evt);
-        }
+        get_ws().deliver_posted_key_event(key);
         ctx.complete(epoc::error_none);
     }
 
@@ -2155,6 +2199,137 @@ namespace eka2l1 {
         handle_input_from_driver(evt);
     }
 
+    anim_host_server *window_server::anim_host() {
+        return static_cast<anim_host_server *>(kern->get_by_name<service::server>(get_anim_host_server_name()));
+    }
+
+    epoc::anim_host_reply_func window_server::defer_reply(service::ipc_context &ctx) {
+        ipc_msg_ptr msg = ctx.msg;
+        kernel::thread *requester = msg->own_thr;
+
+        if (ctx.signaled) {
+            // Commands earlier in the buffer completed the message, which woke the client.
+            // It is still inside its send call, so the wake-up can be taken back; left in
+            // place it would outlive the request and surface as a stray signal.
+            if ((kern->crr_thread() == requester) && (requester->request_count() > 0)) {
+                requester->wait_for_any_request();
+            } else {
+                LOG_WARN(SERVICE_WINDOW, "Deferring a reply whose client was already woken, it will see a stray signal");
+            }
+        }
+
+        if (msg->request_sts) {
+            msg->request_sts.get(requester->owning_process())->set(epoc::request_status::pending_status, kern->is_eka1());
+        }
+
+        // Nothing else in this buffer may wake the client, and the message outlives the context.
+        ctx.signaled = true;
+        ctx.auto_deref = false;
+
+        return [the_system = sys, msg](const std::int32_t result, const std::vector<std::uint8_t> &reply) {
+            // Dropping this context releases the reference kept above.
+            service::ipc_context answer;
+            answer.sys = the_system;
+            answer.msg = msg;
+
+            if (!reply.empty()) {
+                answer.write_data_to_descriptor_argument(reply_slot, reply.data(), static_cast<std::uint32_t>(reply.size()));
+            }
+
+            answer.complete(result);
+        };
+    }
+
+    void window_server::deliver_posted_raw_event(const std::int32_t type, const std::int32_t scancode) {
+        switch (type) {
+        case epoc::raw_event_type_key_down:
+        case epoc::raw_event_type_key_up: {
+            epoc::event key_evt{};
+            key_evt.type = (type == epoc::raw_event_type_key_down) ? epoc::event_code::key_down : epoc::event_code::key_up;
+            key_evt.time = kern->universal_time();
+            key_evt.key_evt_.scancode = scancode;
+            key_shipper.ship(key_evt);
+            break;
+        }
+
+        default:
+            LOG_TRACE(SERVICE_WINDOW, "Posted raw event of type {} is not delivered", type);
+            break;
+        }
+    }
+
+    void window_server::deliver_posted_key_event(const epoc::key_event &key) {
+        epoc::event evt{};
+        evt.type = epoc::event_code::key;
+        evt.time = kern->universal_time();
+        evt.key_evt_ = key;
+
+        if (epoc::window_group *target = key_event_target(evt.key_evt_)) {
+            send_event_to_window_group(target, evt);
+        }
+    }
+
+    epoc::window_group *window_server::key_event_target(const epoc::key_event &key) {
+        const auto captures = key_capture_requests.find(key.code);
+
+        if (captures != key_capture_requests.end()) {
+            const epoc::event_capture_key_notifier *capture = nullptr;
+
+            for (const auto &request : captures->second) {
+                if (request.type_ == epoc::event_key_capture_type::normal
+                    && (key.modifiers & request.modifiers_mask_) == request.modifiers_
+                    && (!capture || request.pri_ > capture->pri_)) {
+                    capture = &request;
+                }
+            }
+
+            if (capture && capture->user) {
+                return static_cast<epoc::window_group *>(capture->user);
+            }
+        }
+
+        return focus_screen_ ? get_focus() : nullptr;
+    }
+
+    void window_server::ship_key_input(const epoc::event &evt) {
+        {
+            // Noted before waiting for the guest, so that it is known at once. See the key repeat.
+            const std::lock_guard<std::mutex> guard(held_keys_mutex_);
+
+            if (evt.type == epoc::event_code::key_down) {
+                held_keys_.insert(evt.key_evt_.scancode);
+            } else if (evt.type == epoc::event_code::key_up) {
+                held_keys_.erase(evt.key_evt_.scancode);
+            }
+        }
+
+        {
+            const std::lock_guard<kernel_system> guard(*kern);
+            anim_host_server *host = anim_host();
+
+            if (host && host->wants_raw_events()) {
+                // On a phone, animations see raw input before the window server routes it,
+                // and may swallow it. The key goes on to the guest only if none does.
+                epoc::anim_host_request request;
+                request.header_.type_ = epoc::anim_host_request_raw_event;
+                request.header_.arg0_ = (evt.type == epoc::event_code::key_up) ? epoc::raw_event_type_key_up
+                                                                               : epoc::raw_event_type_key_down;
+                request.header_.arg1_ = evt.key_evt_.scancode;
+                request.done_ = [this, evt](const std::int32_t result, const std::vector<std::uint8_t> &) {
+                    if (result <= 0) {
+                        key_shipper.ship(evt);
+                    }
+                };
+
+                host->submit(std::move(request));
+                return;
+            }
+        }
+
+        key_shipper.add_new_event(evt);
+        key_shipper.start_shipping();
+    }
+
     void window_server::handle_input_from_driver(drivers::input_event input_event) {
         epoc::event guest_event;
 
@@ -2187,8 +2362,7 @@ namespace eka2l1 {
                     guest_event.key_evt_.scancode = uiq_scancode(guest_event.key_evt_.scancode);
                 }
 
-                key_shipper.add_new_event(guest_event);
-                key_shipper.start_shipping();
+                ship_key_input(guest_event);
 
                 shipped = true;
             }
@@ -2198,8 +2372,7 @@ namespace eka2l1 {
         case drivers::input_event_type::button:
             if (make_button_event(input_mapping.button_input_map, input_event, guest_event)) {
                 guest_event.key_evt_.scancode = uiq_scancode(guest_event.key_evt_.scancode);
-                key_shipper.add_new_event(guest_event);
-                key_shipper.start_shipping();
+                ship_key_input(guest_event);
 
                 shipped = true;
             }
@@ -2539,25 +2712,36 @@ namespace eka2l1 {
                 epoc::event repeatable_evt;
                 ntimer *timing = kern->get_ntimer();
 
+                // The host may have seen the key go up already while that release still waits its
+                // turn to be delivered, behind a guest that was busy for a moment. A repeat sent
+                // now would turn one short press into two.
+                bool still_held = false;
+
+                {
+                    const std::lock_guard<std::mutex> guard(held_keys_mutex_);
+                    still_held = !held_keys_.empty();
+                }
+
                 kern->lock();
 
-                if (get_focus()) {
-                    repeatable_evt.type = epoc::event_code::key;
+                repeatable_evt.type = epoc::event_code::key;
+                repeatable_evt.time = kern->universal_time();
+                repeatable_evt.key_evt_.code = code;
+                repeatable_evt.key_evt_.scancode = scancode;
+                repeatable_evt.key_evt_.repeats = 1;
+                repeatable_evt.key_evt_.modifiers = epoc::event_modifier_repeatable | key_shipper.translator_.modifiers();
 
-                    repeatable_evt.handle = get_focus()->client_handle;
-                    repeatable_evt.time = kern->universal_time();
-                    repeatable_evt.key_evt_.code = code;
-                    repeatable_evt.key_evt_.scancode = scancode;
-                    repeatable_evt.key_evt_.repeats = 1;
+                epoc::window_group *target = still_held ? key_event_target(repeatable_evt.key_evt_) : nullptr;
 
-                    repeatable_evt.key_evt_.modifiers = epoc::event_modifier_repeatable | key_shipper.translator_.modifiers();
+                if (target) {
+                    repeatable_evt.handle = target->client_handle;
 
                     kern->reset_inactivity_time();
 
                     // TODO: When we queued this the event up event may already been queued.
                     // We have to make sure it's queued before event up, if there's something
                     // wrong popping up...
-                    get_focus()->queue_event(repeatable_evt);
+                    target->queue_event(repeatable_evt);
                 }
 
                 if (cancel_repeatable_list.find(data) != cancel_repeatable_list.end()) {
@@ -2599,6 +2783,207 @@ namespace eka2l1 {
             std::make_unique<epoc::window_server_client>(ctx.msg->msg_session, ctx.msg->own_thr, the_ver.value()));
 
         server::connect(ctx);
+
+        // The first application is coming up, which is as close to "the phone has booted" as it gets.
+        consider_ui_server_standin();
+    }
+
+    // Two screen readers installed side by side both want the phone for themselves. Each makes
+    // itself the system's front end processor and each has a boot plug-in that starts it with
+    // the phone, so whichever starts last wins and the two talk over each other until then.
+    // The user says in the configuration which one is to come up.
+    enum class screen_reader_choice {
+        all,
+        talks,
+        mobile_speak
+    };
+
+    static screen_reader_choice screen_reader_at_start(kernel_system *kern) {
+        const std::string reader = common::lowercase_string(kern->get_config()->screen_reader_at_start);
+
+        if (reader == "talks") {
+            return screen_reader_choice::talks;
+        }
+
+        if ((reader == "mobilespeak") || (reader == "mobile-speak")) {
+            return screen_reader_choice::mobile_speak;
+        }
+
+        if (!reader.empty() && (reader != "all")) {
+            LOG_WARN(SERVICE_WINDOW, "Unknown screen-reader-at-start value \"{}\": every installed one is started", reader);
+        }
+
+        return screen_reader_choice::all;
+    }
+
+    // The phone remembers the last front end processor that was installed, and loads it into the
+    // first program that comes up. When that is the screen reader the user has left out, it would
+    // speak until the chosen one has taken over. So the phone is given its own FEP back first;
+    // the chosen screen reader installs its FEP itself when it starts.
+    //
+    // Mobile Speak gets the phone's own FEP back even when the remembered one is its own. Its
+    // start program greets the user with a tune only when it has to install the FEP, and with
+    // the FEP in place Mobile Speak comes up without a sound. The emulator is closed, not shut
+    // down like a phone, so nothing takes the FEP out again before the next start.
+    static void forget_fep_of_screen_reader_left_out(eka2l1::central_repo *fep_repo, const screen_reader_choice choice,
+        io_system *io, device_manager *mngr) {
+        static constexpr std::uint32_t FEP_REPO_KEY_DEFAULT_FEP_ID = 0x1001;
+        static constexpr std::uint32_t FEP_REPO_KEY_DYNAMIC_FEP_ID = 0x2001;
+        static constexpr const char16_t *TALKS_FEP = u"20006e40";
+        static constexpr const char16_t *MOBILE_SPEAK_FEP = u"20006e0d";
+
+        if (choice == screen_reader_choice::all) {
+            return;
+        }
+
+        central_repo_entry *current = fep_repo->find_entry(FEP_REPO_KEY_DYNAMIC_FEP_ID);
+        central_repo_entry *phones_own = fep_repo->find_entry(FEP_REPO_KEY_DEFAULT_FEP_ID);
+
+        if (!current || !phones_own || (current->data.etype != central_repo_entry_type::string)
+            || (phones_own->data.etype != central_repo_entry_type::string)) {
+            return;
+        }
+
+        // The identifier is a 16-bit string: the drive letter, if any, two colons and the UID.
+        std::u16string current_id(current->data.strd.size() / sizeof(char16_t), u'\0');
+        std::memcpy(current_id.data(), current->data.strd.data(), current_id.size() * sizeof(char16_t));
+
+        current_id = common::lowercase_ucs2_string(current_id);
+
+        const bool is_talks = (current_id.find(TALKS_FEP) != std::u16string::npos);
+        const bool is_mobile_speak = (current_id.find(MOBILE_SPEAK_FEP) != std::u16string::npos);
+
+        if (!is_mobile_speak && !(is_talks && (choice == screen_reader_choice::mobile_speak))) {
+            return;
+        }
+
+        current->data.strd = phones_own->data.strd;
+        fep_repo->write_changes(io, mngr);
+
+        LOG_INFO(SERVICE_WINDOW, "The phone has its own FEP back, the remembered one was that of {}", is_talks ? "TALKS" : "Mobile Speak");
+    }
+
+    void window_server::consider_ui_server_standin() {
+        if (ui_server_standin_considered_ || kern->is_eka1()) {
+            return;
+        }
+
+        ui_server_standin_considered_ = true;
+
+        // On a phone the UI server (AknCapServer) is an application that never exits, and so
+        // hosts an instance of the system's front end processor for the whole uptime. Software
+        // that replaces the FEP, a screen reader for one, keeps its global state in that
+        // instance.
+        //
+        // The UI server also owns the keys that work everywhere on a phone, the Menu key first
+        // of all. When the emulator runs as a whole phone the stand-in looks after those too.
+        // A single application started on its own misses neither.
+        static constexpr std::uint32_t FEP_FRAMEWORK_REPO_UID = 0x10272618;
+        static constexpr std::uint32_t FEP_REPO_KEY_DYNAMIC_FEP_ID = 0x2001;
+
+        bool fep_replaced = false;
+
+        if (auto cenrep = reinterpret_cast<central_repo_server *>(kern->get_by_name<service::server>(CENTRAL_REPO_SERVER_NAME))) {
+            eka2l1::central_repo *fep_repo = cenrep->load_repo_with_lookup(sys->get_io_system(), sys->get_device_manager(),
+                FEP_FRAMEWORK_REPO_UID);
+
+            if (fep_repo) {
+                forget_fep_of_screen_reader_left_out(fep_repo, screen_reader_at_start(kern), sys->get_io_system(),
+                    sys->get_device_manager());
+            }
+
+            fep_replaced = fep_repo && fep_repo->find_entry(FEP_REPO_KEY_DYNAMIC_FEP_ID);
+        }
+
+        if (!fep_replaced && !phone_shell_) {
+            return;
+        }
+
+        // The first thing a phone does of the two: its font and bitmap server, which is up long
+        // before the UI server, loads the rasterizer plug-ins of installed software. That is how
+        // such software gets itself started with the phone. The font and bitmap server is part
+        // of the emulator, so a guest program loads them instead. See src/guest/fontplugins.
+        //
+        // The boot plug-in of the screen reader the user has left out is not loaded, which leaves
+        // that screen reader installed but not started. The guest program takes the
+        // implementation UIDs to leave out as its command line.
+        static constexpr const char16_t *TALKS_BOOT_PLUGIN = u"2000B7F5";
+        static constexpr const char16_t *MOBILE_SPEAK_BOOT_PLUGIN = u"2000A680";
+
+        const screen_reader_choice reader = screen_reader_at_start(kern);
+        std::u16string left_out;
+
+        if (reader == screen_reader_choice::talks) {
+            left_out = MOBILE_SPEAK_BOOT_PLUGIN;
+        } else if (reader == screen_reader_choice::mobile_speak) {
+            left_out = TALKS_BOOT_PLUGIN;
+        }
+
+        if (start_bundled_guest_program(sys, "ekafontplugins.exe", left_out)) {
+            LOG_INFO(SERVICE_WINDOW, "Started the host for installed font rasterizer plug-ins, screen reader at start: {}",
+                (reader == screen_reader_choice::talks) ? "TALKS" : (reader == screen_reader_choice::mobile_speak) ? "Mobile Speak" : "all");
+        }
+
+        // Shared with src/guest/capsrv. Change both together.
+        static constexpr std::uint32_t UI_SERVER_STANDIN_UID = 0x10207218;
+        static constexpr std::uint32_t UI_SERVER_UP_PROPERTY_KEY = 0x454B4155;
+
+        kernel::process *standin = start_bundled_guest_program(sys, "ekacapsrv.exe");
+        if (!standin) {
+            return;
+        }
+
+        LOG_INFO(SERVICE_WINDOW, "Started the UI server stand-in: {}", phone_shell_ ? "the emulator runs as a whole phone"
+            : "a replacement FEP is installed");
+
+        // A phone has this process up long before its first application, and software can tell the
+        // difference. So applications wait until the stand-in says it is up, which it does by
+        // setting this property. Should it go away instead, there is nothing left to wait for.
+        property_ptr up = kern->get_prop(static_cast<int>(UI_SERVER_STANDIN_UID), static_cast<int>(UI_SERVER_UP_PROPERTY_KEY));
+
+        if (!up) {
+            up = kern->create<service::property>();
+            up->first = static_cast<int>(UI_SERVER_STANDIN_UID);
+            up->second = static_cast<int>(UI_SERVER_UP_PROPERTY_KEY);
+            up->define(service::property_type::int_data, 4);
+        }
+
+        up->set_int(0);
+        up->add_data_change_callback(this, [](void *userdata, service::property *prop) {
+            if (prop->get_int() != 0) {
+                reinterpret_cast<window_server *>(userdata)->ui_server_is_up();
+            }
+        });
+
+        ui_server_up_ = false;
+
+        standin->logon([this](kernel::process *) {
+            ui_server_is_up();
+        });
+    }
+
+    bool window_server::hold_until_ui_server_is_up(kernel::process *application) {
+        if (ui_server_up_) {
+            return false;
+        }
+
+        held_for_ui_server_.push_back(application->unique_id());
+        return true;
+    }
+
+    void window_server::ui_server_is_up() {
+        if (ui_server_up_) {
+            return;
+        }
+
+        ui_server_up_ = true;
+        LOG_INFO(SERVICE_WINDOW, "The UI server stand-in is up, {} application(s) were waiting for it", held_for_ui_server_.size());
+
+        for (const kernel::uid waiting : std::exchange(held_for_ui_server_, {})) {
+            if (kernel::process *application = kern->get_by_id<kernel::process>(waiting)) {
+                kern->run_after_boot_servers(application);
+            }
+        }
     }
 
     void window_server::disconnect(service::ipc_context &ctx) {

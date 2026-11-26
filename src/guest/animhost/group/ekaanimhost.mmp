@@ -1,0 +1,24 @@
+// Guest-side host for window server animation DLLs.
+//
+// The identity and capabilities are the window server's own (wserv.exe): an
+// animation DLL is built to be loaded by that process, and may rely on being it.
+
+TARGET            ekaanimhost.exe
+TARGETTYPE        exe
+UID               0 0x10003B20
+SECUREID          0x10003B20
+VENDORID          0x70000001
+CAPABILITY        PowerMgmt ReadDeviceData WriteDeviceData ProtServ
+
+EPOCSTACKSIZE     0x10000
+EPOCHEAPSIZE      0x10000 0x1000000
+
+SOURCEPATH        ..\src
+SOURCE            animhost.cpp
+
+USERINCLUDE       ..\inc
+SYSTEMINCLUDE     \epoc32\include
+
+LIBRARY           euser.lib
+LIBRARY           ws32.lib
+LIBRARY           fbscli.lib

@@ -1,0 +1,7 @@
+// Guest-side host for Open Font rasterizer plug-ins (see ..\src\fontplugins.cpp).
+
+PRJ_PLATFORMS
+GCCE
+
+PRJ_MMPFILES
+ekafontplugins.mmp

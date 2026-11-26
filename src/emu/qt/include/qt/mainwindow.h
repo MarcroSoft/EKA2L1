@@ -27,6 +27,7 @@
 #include <drivers/itc.h>
 
 #include <QActionGroup>
+#include <QElapsedTimer>
 #include <QListWidgetItem>
 #include <QMainWindow>
 #include <QPointer>
@@ -123,6 +124,10 @@ private:
 
     std::map<int, int> mouse_to_touch_index_emu_;
     eka2l1::drivers::handle background_image_texture_;
+
+    // Phone mode: how long the Menu has been up, and how often it went down right after starting.
+    QElapsedTimer phone_shell_uptime_;
+    int phone_shell_quick_exits_ = 0;
     eka2l1::vec2 previous_background_image_size_;
     eka2l1::host_path previous_background_image_path_;
     

@@ -81,6 +81,7 @@
 #include <services/ui/view/view.h>
 #include <services/uiss/uiss.h>
 #include <services/unipertar/unipertar.h>
+#include <services/window/anim_host.h>
 #include <services/window/window.h>
 #include <services/host_launch.h>
 
@@ -305,6 +306,11 @@ namespace eka2l1 {
 
             CREATE_SERVER(sys, fbs_server);
             CREATE_SERVER(sys, window_server);
+
+            if (!sys->get_kernel_system()->is_eka1()) {
+                // Runs the ANIM DLLs of installed software, which the window server above cannot.
+                CREATE_SERVER(sys, anim_host_server);
+            }
             CREATE_SERVER(sys, central_repo_server, [sys](central_repo &repo) {
                 provide_host_access_point(repo, sys->get_symbian_version_use());
                 epoc::initialize_input_language(repo, static_cast<std::uint32_t>(sys->get_system_language()));

@@ -49,3 +49,19 @@ bool python_docgen_option_handler(eka2l1::common::arg_parser *parser, void *user
 #endif
 
 bool debug_control_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err);
+bool phone_mode_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err);
+bool screen_reader_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err);
+
+namespace eka2l1::desktop {
+    struct emulator;
+
+    /**
+     * \brief Start the Menu application as the shell of a whole phone.
+     *
+     * The caller must keep the guest from running meanwhile: hold the kernel lock, or call
+     * before emulation has started.
+     *
+     * \returns False when the device has no Menu application or it does not start.
+     */
+    bool launch_phone_shell(emulator &emu);
+}

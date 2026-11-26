@@ -38,6 +38,7 @@
 #include <qt/utils.h>
 #include <qt/btnmap/editor_widget.h>
 #include <qt/btnmap/executor.h>
+#include <qt/cmdhandler.h>
 #include <qt/custom_question_dialog.h>
 
 #include <kernel/kernel.h>
@@ -1134,6 +1135,28 @@ void main_window::switch_to_game_display_mode() {
 void main_window::on_app_exited(const int exit_type, const int exit_reason, const QString exit_category) {
     const eka2l1::kernel::entity_exit_type exit_type_enum = static_cast<eka2l1::kernel::entity_exit_type>(exit_type);
     bool shown_msg = false;
+
+    if (emulator_state_.phone_mode) {
+        // A phone never closes its Menu. Should it go away anyway, start it again, unless it keeps
+        // falling over right after starting.
+        static constexpr int MAX_QUICK_SHELL_EXITS = 3;
+        static constexpr qint64 QUICK_SHELL_EXIT_MS = 10000;
+
+        const bool quick = phone_shell_uptime_.isValid() && (phone_shell_uptime_.elapsed() < QUICK_SHELL_EXIT_MS);
+        phone_shell_quick_exits_ = quick ? (phone_shell_quick_exits_ + 1) : 0;
+
+        if (phone_shell_quick_exits_ < MAX_QUICK_SHELL_EXITS) {
+            eka2l1::kernel_system *kern = emulator_state_.symsys->get_kernel_system();
+            const std::lock_guard<eka2l1::kernel_system> guard(*kern);
+
+            if (eka2l1::desktop::launch_phone_shell(emulator_state_)) {
+                phone_shell_uptime_.start();
+                return;
+            }
+        }
+
+        LOG_ERROR(eka2l1::FRONTEND_UI, "The Menu application cannot be kept running, leaving");
+    }
 
     if (exit_type_enum == eka2l1::kernel::entity_exit_type::kill) {
         if ((exit_reason == 0) || (exit_category == QStringLiteral("None"))) {

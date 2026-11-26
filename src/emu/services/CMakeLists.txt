@@ -158,6 +158,7 @@ add_library(epocservs
         include/services/window/classes/plugins/anim/clock/factory.h
         include/services/window/classes/plugins/anim/clock/messagewin.h
         include/services/window/classes/plugins/anim/overall.h
+        include/services/window/anim_host.h
         include/services/window/bitmap_cache.h
         include/services/window/keys.h
         include/services/window/scheduler.h
@@ -336,6 +337,7 @@ add_library(epocservs
         src/window/classes/wingroup.cpp
         src/window/classes/winuser.cpp
         src/window/classes/wsobj.cpp
+        src/window/anim_host.cpp
         src/window/bitmap_cache.cpp
         src/window/common.cpp
         src/window/fifo.cpp

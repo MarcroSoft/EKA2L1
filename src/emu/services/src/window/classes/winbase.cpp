@@ -391,11 +391,65 @@ namespace eka2l1::epoc {
             ctx.complete(static_cast<int>(client_handle));
             return true;
 
+        // Walking the window tree. A client is told the handle it gave the window, and only
+        // hears about its own windows: other clients' windows are skipped, and where there is
+        // no window of its own the answer is zero.
+        case EWsWinOpParent:
+            ctx.complete(static_cast<int>(handle_for_client(skip_inner_node(parent, false))));
+            return true;
+
+        case EWsWinOpChild:
+            ctx.complete(static_cast<int>(handle_for_client(next_own_node(skip_inner_node(child, true)))));
+            return true;
+
+        case EWsWinOpNextSibling:
+            ctx.complete(static_cast<int>(handle_for_client(next_own_node(sibling))));
+            return true;
+
+        case EWsWinOpPrevSibling: {
+            // Siblings are linked one way, front to back, so come from the front.
+            epoc::window *previous = nullptr;
+
+            for (epoc::window *node = (parent ? parent->child : nullptr); node && (node != this); node = node->sibling) {
+                if (node->client == client) {
+                    previous = node;
+                }
+            }
+
+            ctx.complete(static_cast<int>(handle_for_client(previous)));
+            return true;
+        }
+
         default: {
             break;
         }
         }
 
         return false;
+    }
+
+    epoc::window *window::skip_inner_node(epoc::window *node, const bool downwards) const {
+        // A window group keeps its windows under a node of its own, which no client knows of.
+        if (node && (node->type == window_kind::top_client)) {
+            return downwards ? node->child : node->parent;
+        }
+
+        return node;
+    }
+
+    epoc::window *window::next_own_node(epoc::window *node) const {
+        while (node && (node->client != client)) {
+            node = node->sibling;
+        }
+
+        return node;
+    }
+
+    std::uint32_t window::handle_for_client(const epoc::window *node) const {
+        if (!node || !client || (node->client != client)) {
+            return 0;
+        }
+
+        return node->client_handle;
     }
 }

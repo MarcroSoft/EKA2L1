@@ -1,0 +1,7 @@
+// Guest-side host for window server animation DLLs (see ..\src\animhost.cpp).
+
+PRJ_PLATFORMS
+GCCE
+
+PRJ_MMPFILES
+ekaanimhost.mmp

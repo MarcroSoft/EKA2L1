@@ -60,13 +60,26 @@ namespace eka2l1::epoc {
         virtual ~anim_executor_factory() = default;
     };
 
+    /**
+     * \brief An ANIM DLL a client loaded.
+     *
+     * Animations the emulator reimplements are served by a factory. Any other DLL is
+     * the guest's own code and runs in the ANIM host process; hosted_dll_ is the
+     * handle the host gave it.
+     */
     struct anim_dll : public window_client_obj {
     protected:
         anim_executor_factory *factory_;
         common::identity_container<std::unique_ptr<anim_executor>> executors_;
+        std::int32_t hosted_dll_;
+
+        bool execute_hosted_command(service::ipc_context &context, ws_cmd &cmd);
 
     public:
-        explicit anim_dll(window_server_client_ptr client, screen *scr, anim_executor_factory *factory);
+        explicit anim_dll(window_server_client_ptr client, screen *scr, anim_executor_factory *factory,
+            const std::int32_t hosted_dll = 0);
+        ~anim_dll() override;
+
         bool execute_command(service::ipc_context &context, ws_cmd &cmd) override;
     };
 }

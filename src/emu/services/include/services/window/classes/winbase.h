@@ -125,6 +125,15 @@ namespace eka2l1::epoc {
         void window_group_id(service::ipc_context &ctx, eka2l1::ws_cmd &cmd);
         bool execute_command_for_general_node(eka2l1::service::ipc_context &ctx, eka2l1::ws_cmd &cmd);
 
+        /// Step over the node a window group keeps between itself and its windows.
+        epoc::window *skip_inner_node(epoc::window *node, const bool downwards) const;
+
+        /// The first of a node and its later siblings that belongs to this window's client.
+        epoc::window *next_own_node(epoc::window *node) const;
+
+        /// What this window's client calls a node: its client handle, or zero when it is not the client's.
+        std::uint32_t handle_for_client(const epoc::window *node) const;
+
         /*! \brief Generic event queueing
         */
         virtual void queue_event(const epoc::event &evt);

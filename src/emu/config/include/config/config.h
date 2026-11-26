@@ -130,6 +130,15 @@ namespace eka2l1::config {
         std::string ios_performance_mode{ "balanced" };
         int device{ 0 };
         int language{ -1 };
+
+        /// Keep a system language that the device's firmware does not list. Installed software
+        /// may have texts in it; the phone's own programs fall back to a language they have.
+        bool keep_unlisted_language{ false };
+
+        /// Which installed screen reader comes up with the phone: "talks", "mobilespeak" or
+        /// "all". Two of them installed side by side both start with the phone and the last
+        /// one takes the phone over, so the choice has to be made before they start.
+        std::string screen_reader_at_start{ "all" };
         int emulator_language{ -1 };
         int audio_master_volume{ 100 };
 

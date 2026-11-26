@@ -247,14 +247,36 @@ namespace eka2l1 {
                     return dvc ? dvc->machine_uid : 0;
                 }
 
-                case hal_entry_manufacturer:
+                case hal_entry_manufacturer: {
+                    // Nokia phones answer HAL::EManufacturer with EManufacturer_Nokia (2), and
+                    // packages gate on exactly that value. TALKS, for one, skips its whole core
+                    // ("This version can only be installed on Nokia devices") on anything else.
+                    device *dvc = get_device_manager()->get_current();
+                    if (dvc) {
+                        const std::string identity = common::lowercase_string(dvc->manufacturer + " " + dvc->model);
+                        if ((identity.find("nokia") != std::string::npos) || (identity.find("nmp") != std::string::npos)) {
+                            return preset::HAL_MANUFACTURER_NOKIA;
+                        }
+                    }
+
                     return preset::MANUFACTURER_NOKIA_UID;
+                }
 
                 default:
                     break;
                 }
 
                 return 0;
+            };
+
+            packages_->run_program = [&](const guest_path &program) {
+                const std::lock_guard<kernel_system> guard(*kern_);
+
+                if (process_ptr pr = kern_->spawn_new_process(program)) {
+                    pr->run();
+                } else {
+                    LOG_WARN(SYSTEM, "Could not start {}", program.utf8());
+                }
             };
 
             packages_->choose_lang = [&](const int *langs, const int count) {
@@ -1471,9 +1493,14 @@ namespace eka2l1 {
         const bool lang_not_found_in_device = (std::find(dvc->languages.begin(), dvc->languages.end(), conf_->language) == dvc->languages.end());
         const bool lang_undetermined = (conf_->language == -1);
 
-        if (lang_undetermined || lang_not_found_in_device) {
+        if (lang_undetermined || (lang_not_found_in_device && !conf_->keep_unlisted_language)) {
             conf_->language = dvc->default_language_code;
             conf_->serialize(false);
+        } else if (lang_not_found_in_device) {
+            // The firmware has no texts in this language, but installed software may have. The
+            // phone's own programs then show a language they do have.
+            LOG_INFO(SYSTEM, "The system language {} is not one of this device's languages; kept because the configuration asks for it",
+                conf_->language);
         }
 
         io_->set_product_code(dvc->firmware_code);

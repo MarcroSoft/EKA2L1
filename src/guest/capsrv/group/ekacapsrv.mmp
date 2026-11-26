@@ -1,0 +1,27 @@
+// Stand-in for the S60 UI server process.
+//
+// UID3, secure ID and capabilities are AknCapServer's own: software recognises
+// the process by them.
+
+TARGET            ekacapsrv.exe
+TARGETTYPE        exe
+UID               0x100039CE 0x10207218
+SECUREID          0x10207218
+VENDORID          0x101FB657
+CAPABILITY        PowerMgmt ProtServ ReadDeviceData SwEvent TrustedUI WriteDeviceData ReadUserData WriteUserData NetworkServices LocalServices UserEnvironment
+
+EPOCSTACKSIZE     0x5000
+EPOCHEAPSIZE      0x10000 0x400000
+
+SOURCEPATH        ..\src
+SOURCE            capsrv.cpp
+
+SYSTEMINCLUDE     \epoc32\include
+
+LIBRARY           euser.lib
+LIBRARY           apparc.lib
+LIBRARY           apgrfx.lib
+LIBRARY           cone.lib
+LIBRARY           eikcore.lib
+LIBRARY           avkon.lib
+LIBRARY           ws32.lib

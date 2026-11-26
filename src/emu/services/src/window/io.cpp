@@ -237,54 +237,36 @@ namespace eka2l1::epoc {
                 serv_->cancel_repeatable_list.insert(data_for_repeatable);
             }
         }
-        if (!focus) {
-            return;
+        if (focus) {
+            evt.handle = focus->get_client_handle();
+            focus->queue_event(evt);
         }
 
-        evt.handle = focus->get_client_handle();
-        extra_event.handle = focus->get_client_handle();
-
-        focus->queue_event(evt);
-
         if (!dont_send_extra_key_event) {
-            // Give it a single key event also
-            focus->queue_event(extra_event);
+            // The key event itself. A window group that captured the key gets it in place of
+            // the focused one.
+            if (epoc::window_group *target = serv_->key_event_target(extra_event.key_evt_)) {
+                extra_event.handle = target->get_client_handle();
+                target->queue_event(extra_event);
+            }
 
             if ((evt.type == epoc::event_code::key_down) && repeatable) {
                 timing->schedule_event(serv_->initial_repeat_delay_, serv_->repeatable_event_, data_for_repeatable);
             }
         }
 
-        // Iterates through key capture requests and deliver those in needs.key_capture_request_queue &rqueue = key_capture_requests[extra_key_evt.key_evt_.code];
-        window_server::key_capture_request_queue &rqueue = serv_->key_capture_requests[evt.key_evt_.code];
+        // Window groups that asked for the ups and downs of this key hear of them as well. They
+        // ask by scan code.
+        const auto ups_and_downs = serv_->key_capture_requests.find(static_cast<epoc::ws::uid>(evt.key_evt_.scancode));
 
-        for (auto ite = rqueue.end(); ite != rqueue.begin();) {
-            --ite;
-            // No need to deliver twice.
-            if (ite->user->id == focus->id) {
-                break;
-            }
-
-            switch (ite->type_) {
-            case epoc::event_key_capture_type::normal:
-                if (dont_send_extra_key_event) {
-                    break;
+        if (ups_and_downs != serv_->key_capture_requests.end()) {
+            for (const auto &request : ups_and_downs->second) {
+                if ((request.type_ != epoc::event_key_capture_type::up_and_downs) || !request.user || (request.user == focus)) {
+                    continue;
                 }
-                extra_event.handle = ite->user->get_client_handle();
 
-                ite->user->queue_event(extra_event);
-
-                break;
-
-            case epoc::event_key_capture_type::up_and_downs:
-                evt.handle = ite->user->get_client_handle();
-
-                ite->user->queue_event(evt);
-
-                break;
-
-            default:
-                break;
+                evt.handle = request.user->get_client_handle();
+                request.user->queue_event(evt);
             }
         }
     }

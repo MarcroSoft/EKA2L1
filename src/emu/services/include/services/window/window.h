@@ -38,6 +38,8 @@
 #include <common/queue.h>
 #include <common/vecx.h>
 
+#include <services/window/anim_host.h>
+
 #include <services/allocator.h>
 #include <services/window/classes/plugins/anim/overall.h>
 #include <services/window/bitmap_cache.h>
@@ -447,6 +449,21 @@ namespace eka2l1 {
         std::array<std::optional<eka2l1::vec2>, MAX_SYMBIAN_SUPPORTED_POINTERS> last_pointer_pos_;
 
         void handle_input_from_driver(drivers::input_event input_event);
+
+        bool ui_server_standin_considered_ = false;
+        bool phone_shell_ = false;
+
+        bool ui_server_up_ = true; ///< False from the start of the stand-in until it reports in.
+        std::vector<kernel::uid> held_for_ui_server_;
+
+        void ui_server_is_up();
+
+        /// Hand a key from the host to the guest, through hosted animations that filter input first.
+        void ship_key_input(const epoc::event &evt);
+
+        /// Scan codes of the keys the user holds down right now, as the host last reported.
+        std::mutex held_keys_mutex_;
+        std::set<std::int32_t> held_keys_;
         void init_screens();
         void init_ws_mem();
         void init_repeatable();
@@ -504,6 +521,34 @@ namespace eka2l1 {
             key_block_active = result;
         }
 
+        /**
+         * \brief Tell the server the emulator runs as a whole phone, with the Menu as its shell.
+         *
+         * Must be called before the first application connects.
+         */
+        void set_phone_shell(const bool enabled) {
+            phone_shell_ = enabled;
+        }
+
+        bool is_phone_shell() const {
+            return phone_shell_;
+        }
+
+        /**
+         * \brief Start the stand-in for the UI server process, if the installed software needs one.
+         *
+         * Called when the first application is about to start. Later calls do nothing.
+         */
+        void consider_ui_server_standin();
+
+        /**
+         * \brief Keep an application from running until the UI server stand-in is up.
+         *
+         * \returns True when the application was taken and will be run later; false when there
+         *          is nothing to wait for, and the caller runs it.
+         */
+        bool hold_until_ui_server_is_up(kernel::process *application);
+
         fbs_server *get_fbs_server();
 
         epoc::screen *get_screen(const int number);
@@ -556,6 +601,33 @@ namespace eka2l1 {
 
         void queue_input_from_driver(drivers::input_event &evt);
         void do_base_init();
+
+        /// The server the ANIM DLL host process talks to, null on platforms without one.
+        anim_host_server *anim_host();
+
+        /**
+         * \brief Postpone the answer to the command being executed.
+         *
+         * The client stays blocked on its command buffer until the returned function is
+         * called with the result, and optionally the bytes for its reply buffer. Only
+         * the last command of a buffer may do this, which is where commands that
+         * expect an answer always are.
+         */
+        epoc::anim_host_reply_func defer_reply(service::ipc_context &ctx);
+
+        /// A key going down or up, as input for the focused window. The caller must hold the kernel lock.
+        void deliver_posted_raw_event(const std::int32_t type, const std::int32_t scancode);
+
+        /// A finished key event, for whoever captures the key or else the focused window group.
+        void deliver_posted_key_event(const epoc::key_event &key);
+
+        /**
+         * \brief The window group a key event goes to.
+         *
+         * That is the group that captured the key, the one asking with the highest priority if
+         * there are several, and the focused group when nobody captured it.
+         */
+        epoc::window_group *key_event_target(const epoc::key_event &key);
 
         void send_event_to_window_group(epoc::window_group *group, const epoc::event &evt);
         void send_event_to_window_groups(const epoc::event &evt, const bool one_per_client = false);

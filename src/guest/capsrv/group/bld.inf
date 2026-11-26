@@ -1,0 +1,7 @@
+// Stand-in for the S60 UI server process (see ..\src\capsrv.cpp).
+
+PRJ_PLATFORMS
+GCCE
+
+PRJ_MMPFILES
+ekacapsrv.mmp

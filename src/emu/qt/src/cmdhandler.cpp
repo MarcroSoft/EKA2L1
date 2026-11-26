@@ -18,6 +18,7 @@
  */
 
 #include <common/path_types.h>
+#include <common/algorithm.h>
 #include <common/arghandler.h>
 #include <common/cvt.h>
 #include <common/path.h>
@@ -42,6 +43,7 @@
 #include <j2me/interface.h>
 #include <kernel/kernel.h>
 #include <services/applist/applist.h>
+#include <services/window/window.h>
 
 #include <utils/apacmd.h>
 #include <vfs/vfs.h>
@@ -102,6 +104,13 @@ void register_command_line_options(eka2l1::common::arg_parser &parser) {
     parser.add("--mmcid, --cid, -cid", "Set the MMC-ID for the mounted card", set_mmcid_option_handler);
     parser.add("--runng, --appng, -rng, -ang", "Run a single N-Gage game inside the E drive", run_ngage_game_option_handler);
     parser.add("--jar", "Install a MIDP-1.0 JAR, or refresh the installed copy, and run it. S60v1 devices only.", run_jar_option_handler);
+    parser.add("--phone", "Run as a whole phone: start in the device's own Menu and return to it.\n"
+                          "\t\t\t  The Menu key brings the Menu forward, and the End key does too.",
+        phone_mode_option_handler);
+    parser.add("--screen-reader", "Say which installed screen reader starts with the phone: talks, mobilespeak or all.\n"
+                                  "\t\t\t  The choice is saved in the configuration.\n"
+                                  "\t\t\t  Example: eka2l1 --screen-reader talks --phone",
+        screen_reader_option_handler);
 
 #if ENABLE_PYTHON_SCRIPTING
     parser.add("--gendocs", "Generate Python documentation", python_docgen_option_handler);
@@ -614,6 +623,76 @@ bool python_docgen_option_handler(eka2l1::common::arg_parser *parser, void *user
     return false;
 }
 #endif
+
+namespace eka2l1::desktop {
+    bool launch_phone_shell(emulator &emu) {
+        // The S60 application shell. It has kept this UID through every S60 release.
+        static constexpr std::uint32_t MENU_APP_UID = 0x101F4CD2;
+
+        kernel_system *kern = emu.symsys->get_kernel_system();
+        if (!kern) {
+            return false;
+        }
+
+        auto *apps = reinterpret_cast<eka2l1::applist_server *>(kern->get_by_name<service::server>(
+            get_app_list_server_name_by_epocver(kern->get_epoc_version())));
+        auto *winserv = reinterpret_cast<eka2l1::window_server *>(kern->get_by_name<service::server>(
+            eka2l1::get_winserv_name_by_epocver(kern->get_epoc_version())));
+
+        eka2l1::apa_app_registry *menu = apps ? apps->get_registration(MENU_APP_UID) : nullptr;
+        if (!menu || !winserv) {
+            return false;
+        }
+
+        winserv->set_phone_shell(true);
+
+        epoc::apa::command_line cmdline;
+        desktop::emulator *emu_ptr = &emu;
+
+        return apps->launch_app(*menu, cmdline, nullptr, [emu_ptr](kernel::process *pr) {
+            return emu_ptr->ui_main->get_process_exit_callback()(pr);
+        });
+    }
+}
+
+bool phone_mode_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err) {
+    desktop::emulator *emu = reinterpret_cast<desktop::emulator *>(userdata);
+
+    if (!desktop::launch_phone_shell(*emu)) {
+        *err = "This device has no Menu application to start in";
+        return false;
+    }
+
+    emu->phone_mode = true;
+    emu->app_launch_from_command_line = true;
+    emu->launched_app_name_ = "Menu";
+
+    return true;
+}
+
+bool screen_reader_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err) {
+    desktop::emulator *emu = reinterpret_cast<desktop::emulator *>(userdata);
+    const char *name = parser->next_token();
+
+    std::string reader = name ? eka2l1::common::lowercase_string(name) : "";
+    if (reader == "mobile-speak") {
+        reader = "mobilespeak";
+    }
+
+    if ((reader != "talks") && (reader != "mobilespeak") && (reader != "all")) {
+        *err = "The screen reader to start must be one of: talks, mobilespeak, all";
+        return false;
+    }
+
+    // The phone reads the choice when it has come up, which is after the command line is done
+    // with, so this option may stand before or after --phone.
+    if (emu->conf.screen_reader_at_start != reader) {
+        emu->conf.screen_reader_at_start = reader;
+        emu->conf.serialize(false);
+    }
+
+    return true;
+}
 
 bool debug_control_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err) {
     const char *value = parser->next_token();
