@@ -75,10 +75,9 @@ static const char *UPDATE_TAG_NAME = "continous";
 static const char *TAG_REQUEST_GET_URL = "https://api.github.com/repos/eka2l1/eka2l1/tags";
 #endif
 
-#if ENABLE_UPDATER
+// The download-finished handler names these on every Windows build, with or without the updater.
 static const char *UPDATE_FILE_STORE_FOLDER = "staging";
 static const char *UPDATE_FILE_STORE_PATH = "staging\\update.zip";
-#endif
 
 static const char *INVALID_JSON_ERR_STR = "Invalid response from GitHub about newest update! Please check your internet connection!";
 static const char *NO_AUTO_CHECK_UPDATE_SETTING = "noAutoCheckUpdate";
