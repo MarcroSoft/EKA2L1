@@ -719,6 +719,7 @@ namespace eka2l1 {
             stream_->stop();
         }
         stream_state_ = epoc::mmf_state_idle;
+        buffer_with_client_ = false;
 
         mmf_dev_server *serv = server<mmf_dev_server>();
 
@@ -863,7 +864,7 @@ namespace eka2l1 {
         if (evt_msg_queue_) {
             send_event_to_msg_queue(epoc::mmf_dev_sound_queue_item(epoc::mmf_dev_newarch_btbf_evt));
         } else {
-            if (buffer_info_.empty()) {
+            if (buffer_info_.empty() || buffer_with_client_) {
                 return;
             }
 
@@ -963,6 +964,7 @@ namespace eka2l1 {
         }
 
         buffer_info_.complete(return_value);
+        buffer_with_client_ = true;
     }
 
     void mmf_dev_server_session::do_submit_buffer_data_receive() {
@@ -1129,6 +1131,7 @@ namespace eka2l1 {
         }
 
         ctx->complete(epoc::error_none);
+        buffer_with_client_ = false;
 
         // DevSound asks for the next buffer while its hardware queue still has room, rather than
         // making the client wait for the next render callback.

@@ -71,6 +71,11 @@ namespace eka2l1 {
 
         epoc::notify_info finish_info_;
         epoc::notify_info buffer_info_;
+
+        /// The client was handed a buffer to fill and has not played it yet. A phone asks for the
+        /// next buffer only once it has the previous one back, and some clients (the MIDI
+        /// controller for one) stall for good when asked twice.
+        bool buffer_with_client_ = false;
         epoc::mmf_dev_hw_buf_v2 *buffer_buf_;
 
         epoc::mmf_capabilities get_caps();
